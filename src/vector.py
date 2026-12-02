@@ -2,22 +2,24 @@
 
 tippecanoe does not run natively on Windows, so this module shells out to
 `wsl.exe`. See wsl-setup.md for the one-time WSL + tippecanoe install.
+
+Only the big files cross the WSL boundary: tippecanoe runs on WSL's own disk
+(layerkit.wsl.tippecanoe) and the one .mbtiles is exploded into the
+``{z}/{x}/{y}.pbf`` tree on the Windows side (layerkit.mbtiles.explode).
+Writing SQLite over the 9P share and copying every small tile across it with
+``cp -r`` were what made this step slow.
 """
 
 import os
-import shutil
+import time
 
-from layerkit import wsl
+from layerkit import mbtiles, wsl
 
 from src import config
 
-# tile-join writes thousands of small files; doing that on the WSL filesystem
-# and copying the tree out afterwards is far faster than writing onto /mnt/c.
-WSL_PBF_DIR = "/tmp/guelph-bus-stops-vector-tiles"
-
 
 def build_vector(slim_path=None):
-    """Run tippecanoe + tile-join, producing build/site/tiles/vector/{z}/{x}/{y}.pbf.
+    """Run tippecanoe and explode it into build/site/tiles/vector/{z}/{x}/{y}.pbf.
 
     Returns the number of .pbf files produced.
     """
@@ -26,60 +28,30 @@ def build_vector(slim_path=None):
         raise RuntimeError(f"Slim GeoJSONL not found: {slim_path}. Run 'slim' first.")
     os.makedirs(config.BUILD_DIR, exist_ok=True)
 
-    slim_wsl = win_to_wsl(slim_path)
-    mbtiles_wsl = win_to_wsl(config.MBTILES_PATH)
-
-    # -r1: tippecanoe thins points at low zooms by default, which for a
-    # reference layer means a stop that is simply not there at z12-z14.
-    tippecanoe = (
-        f"tippecanoe -o '{mbtiles_wsl}' "
+    options = (
         f"-Z{config.VECTOR_MINZOOM} -z{config.VECTOR_MAXZOOM} -r1 "
         f"--no-tile-size-limit --no-feature-limit "
         f"-l {config.VECTOR_LAYER_NAME} -n 'Guelph Bus Stops' "
-        f"-A '{config.ATTRIBUTION}' --force '{slim_wsl}'"
+        f"-A '{config.ATTRIBUTION}' --force"
     )
     print("Running tippecanoe ...")
-    stderr = _wsl(tippecanoe)
+    started = time.perf_counter()
+    stderr = wsl.tippecanoe(options, [slim_path], config.MBTILES_PATH,
+                            config.WSL_DISTRO, "guelph-bus-stops")
+    print(f"tippecanoe: {time.perf_counter() - started:.1f}s")
     dropped = [ln for ln in stderr.splitlines() if "dropping" in ln.lower()]
     if dropped:
         print("WARNING: tippecanoe reported dropped features:")
         for line in dropped:
             print(f"  {line}")
 
-    # Clear the Windows output tree *before* exploding. Deleting a large tile tree
-    # takes minutes, and WSL_PBF_DIR lives in the WSL2 VM, which shuts itself down
-    # after ~60s idle (vmIdleTimeout) -- so doing it between tile-join and the copy
-    # loses the tiles we just wrote. Nothing below leaves WSL idle for long.
-    if os.path.isdir(config.VECTOR_TILE_DIR):
-        shutil.rmtree(config.VECTOR_TILE_DIR)
-    os.makedirs(config.VECTOR_TILE_DIR, exist_ok=True)
-
     print("Exploding mbtiles to a pbf directory ...")
-    _wsl(
-        f"rm -rf '{WSL_PBF_DIR}' && "
-        f"tile-join -e '{WSL_PBF_DIR}' --no-tile-compression '{mbtiles_wsl}'"
-    )
-
-    print("Copying tiles from WSL to the build output ...")
-    _wsl(f"cp -r '{WSL_PBF_DIR}/.' '{win_to_wsl(config.VECTOR_TILE_DIR)}/'")
-
-    pbf_count = sum(
-        1
-        for _, _, files in os.walk(config.VECTOR_TILE_DIR)
-        for name in files
-        if name.endswith(".pbf")
-    )
-    print(f"Vector tiles: {pbf_count:,} .pbf files in {config.VECTOR_TILE_DIR}")
+    started = time.perf_counter()
+    pbf_count, stale = mbtiles.explode(config.MBTILES_PATH, config.VECTOR_TILE_DIR)
+    print(f"Vector tiles: {pbf_count:,} .pbf files in {config.VECTOR_TILE_DIR} "
+          f"({time.perf_counter() - started:.1f}s)")
+    if stale:
+        print(f"Vector tiles: removed {stale:,} stale tiles an earlier build left behind")
     if pbf_count == 0:
         raise RuntimeError("tippecanoe produced no vector tiles.")
     return pbf_count
-
-
-def win_to_wsl(path):
-    """Convert a Windows path to its /mnt/<drive> WSL equivalent."""
-    return wsl.win_to_wsl(path)
-
-
-def _wsl(command):
-    """Run a bash command inside WSL. Returns stderr; raises on failure."""
-    return wsl.run(command, config.WSL_DISTRO)
