@@ -38,9 +38,11 @@ FEATURE_SERVER = (
 DATASET_URL = (
     f"{FEATURE_SERVER}/query?where=1%3D1&outFields=*&outSR=4326&f=geojson"
 )
-# The service's own page. Guelph's open-data catalogue has no stable item page
-# for this layer, so the FeatureServer URL is what a reader is pointed at.
-DATASET_PAGE = FEATURE_SERVER
+# The layer's page in Guelph's open-data catalogue, by item id (the
+# guelph::bus-stops slug follows the title). Not the FeatureServer URL: by
+# 2026-12-18 the City had disabled the Services Directory, so a browser gets a
+# 403 there, though the ?f= API the download uses still answers.
+DATASET_PAGE = "https://explore.guelph.ca/datasets/33521d6003a641c58e2e24ce5c4a9f02_33"
 # This layer REDISTRIBUTES City data as published tiles -- which the beholder
 # products never do -- and the licence attaches a required attribution to that.
 # It is carried on the landing page and the gap page. See the README section

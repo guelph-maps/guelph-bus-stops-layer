@@ -1,6 +1,6 @@
 # Guelph Bus Stops Layer
 
-Turns the City of Guelph [Bus Stops](https://gismaps.guelph.ca/hosting/rest/services/OpenData/OpenData1/FeatureServer/33)
+Turns the City of Guelph [Bus Stops](https://explore.guelph.ca/datasets/33521d6003a641c58e2e24ce5c4a9f02_33)
 layer (648 Guelph Transit stops on 2026-10-08) into map-tile layers that
 OpenStreetMap mappers can add to the **JOSM** and **iD** editors as a reference
 overlay, plus a gap page listing where OSM's bus stops disagree with the City's.
